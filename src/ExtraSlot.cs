@@ -21,9 +21,13 @@ namespace COM3D2.DoubleFrontHole
         [ThreadStatic] private static bool loading;
 
         private static readonly Dictionary<Maid, Applied> AppliedByMaid = new Dictionary<Maid, Applied>();
+        private static readonly HashSet<string> Reported = new HashSet<string>();
         private static float nextPoll;
 
         public static bool Installed { get; private set; }
+
+        /// <summary>Position of the slot in the slot table, which is also its SlotID number.</summary>
+        public static int SlotIndex { get; private set; }
 
         public static bool Loading
         {
@@ -45,10 +49,17 @@ namespace COM3D2.DoubleFrontHole
         public static void Install()
         {
             var field = typeof(TBody).GetField("m_strDefSlotName");
-            var table = (string[])field.GetValue(null);
+            var table = field != null ? field.GetValue(null) as string[] : null;
+            if (table == null)
+            {
+                DoubleFrontHolePlugin.Log.LogError("TBody.m_strDefSlotName not found; third slot disabled.");
+                return;
+            }
+
             if (Array.IndexOf(table, SlotName) >= 0)
             {
                 Installed = true;
+                SlotIndex = Array.IndexOf(table, SlotName) / 3;
                 return;
             }
 
@@ -68,6 +79,7 @@ namespace COM3D2.DoubleFrontHole
             field.SetValue(null, extended);
 
             Installed = Array.IndexOf((string[])field.GetValue(null), SlotName) >= 0;
+            SlotIndex = end / 3;
             if (!Installed)
             {
                 DoubleFrontHolePlugin.Log.LogError("Could not extend the TBody slot table; third slot disabled.");
@@ -122,22 +134,39 @@ namespace COM3D2.DoubleFrontHole
             for (var i = 0; i < characters.GetMaidCount(); i++)
             {
                 var maid = characters.GetMaid(i);
-                if (maid != null)
+                if (maid == null)
+                {
+                    continue;
+                }
+
+                // One maid's failure must not stop the others.
+                try
                 {
                     Sync(maid);
+                }
+                catch (Exception ex)
+                {
+                    LogOnce("Syncing the third front-hole accessory failed: " + ex);
                 }
             }
         }
 
         private static void Sync(Maid maid)
         {
+            DropSavedPositions(maid);
+
             var body = maid.body0;
             if (body == null || !body.isLoadedBody || maid.IsBusy || !body.IsSlotNo(SlotName))
             {
                 return;
             }
 
-            var stored = ExtraSlotStore.Get(maid);
+            string stored;
+            if (!ExtraSlotStore.TryGet(maid, out stored))
+            {
+                return;
+            }
+
             var loaded = body.GetSlot(SlotName).obj != null;
             Applied applied;
             AppliedByMaid.TryGetValue(maid, out applied);
@@ -170,36 +199,110 @@ namespace COM3D2.DoubleFrontHole
                 return;
             }
 
-            body.DelItem(MPN.accxxx, SlotName);
+            // Recorded first: whatever fails below must not make Sync retry every poll.
+            var state = new Applied { Body = body, File = filename };
+            AppliedByMaid[maid] = state;
 
-            var ok = false;
-            loading = true;
+            var opened = false;
+            var failed = false;
             try
             {
-                ok = Menu.ProcScript(maid, filename, false, null);
+                body.DelItem(MPN.accxxx, SlotName);
+
+                loading = true;
+                try
+                {
+                    opened = Menu.ProcScript(maid, filename, false, null);
+                }
+                finally
+                {
+                    loading = false;
+                }
             }
             catch (Exception ex)
             {
-                DoubleFrontHolePlugin.Log.LogError("Loading " + filename + " into " + SlotName + " failed: " + ex);
+                failed = true;
+                LogOnce("Loading " + filename + " into " + SlotName + " failed: " + ex);
             }
-            finally
+
+            try
             {
-                loading = false;
+                body.MulTexProc();
+                body.FixMaskFlag();
+                body.FixVisibleFlag(false);
+                DetachFromAccessory(maid, body);
+                state.Loaded = body.GetSlot(SlotName).obj != null;
+            }
+            catch (Exception ex)
+            {
+                failed = true;
+                LogOnce("Finishing " + filename + " in " + SlotName + " failed: " + ex);
             }
 
-            body.MulTexProc();
-            body.FixMaskFlag();
-            body.FixVisibleFlag(false);
-
-            var loaded = ok && body.GetSlot(SlotName).obj != null;
-            AppliedByMaid[maid] = new Applied { Body = body, File = filename, Loaded = loaded };
-            if (ok)
+            if (failed)
+            {
+                // The model may be there even though a command failed; Loaded says which.
+                DoubleFrontHolePlugin.Log.LogWarning("The third front-hole accessory " + filename + (state.Loaded ? " loaded with errors." : " did not load."));
+            }
+            else if (opened)
             {
                 DoubleFrontHolePlugin.Log.LogInfo("Equipped " + filename + " in the third front-hole slot.");
             }
             else
             {
                 DoubleFrontHolePlugin.Log.LogWarning("Could not open " + filename + " for the third front-hole slot.");
+            }
+        }
+
+        // TBodySkin.Load files the slot under accxxx, which would list it in the parts-position
+        // window and store its position in the accxxx MaidProp (and so in the game save). Nothing
+        // that touches the slot later reads m_mp without a null check (TBodySkin.ItemScaleReset
+        // checks it) and MPN 0 has a MaidProp of its own, as every emptied slot uses it.
+        private static void DetachFromAccessory(Maid maid, TBody body)
+        {
+            var skin = body.GetSlot(SlotName);
+            skin.m_ParentMPN = MPN.null_mpn;
+            skin.m_mp = null;
+            DropSavedPositions(maid);
+        }
+
+        // Removes what 0.6.0 and the load above may have put into the accxxx MaidProp for this slot.
+        private static void DropSavedPositions(Maid maid)
+        {
+            var prop = maid.GetProp(MPN.accxxx);
+            if (prop == null)
+            {
+                return;
+            }
+
+            var slot = (TBody.SlotID)SlotIndex;
+            if (prop.m_dicTBodySkinPos != null)
+            {
+                prop.m_dicTBodySkinPos.Remove(slot);
+            }
+
+            if (prop.m_dicTBodyAttachPos != null)
+            {
+                prop.m_dicTBodyAttachPos.Remove(slot);
+            }
+
+            if (prop.m_dicMaterialProp != null)
+            {
+                prop.m_dicMaterialProp.Remove(slot);
+            }
+
+            if (prop.m_dicBoneLength != null)
+            {
+                prop.m_dicBoneLength.Remove(slot);
+            }
+        }
+
+        /// <summary>Logs an error once per distinct message; polling would repeat it every half second.</summary>
+        public static void LogOnce(string message)
+        {
+            if (Reported.Count < 100 && Reported.Add(message))
+            {
+                DoubleFrontHolePlugin.Log.LogError(message);
             }
         }
 
@@ -227,6 +330,22 @@ namespace COM3D2.DoubleFrontHole
             {
                 slotname = SlotName;
             }
+        }
+
+        /// <summary>
+        /// Redirects the hiding slot of a maskitem line to the extra slot, and drops lines that
+        /// would hide a front-hole slot: the item must not hide itself or the other two.
+        /// Returns false to skip the call.
+        /// </summary>
+        public static bool RedirectMask(ref string slotname, string maskslot)
+        {
+            if (!loading)
+            {
+                return true;
+            }
+
+            RedirectSlotName(ref slotname);
+            return !(SlotRouter.IsFrontHoleTag(maskslot) || string.Equals(maskslot, SlotName, StringComparison.OrdinalIgnoreCase));
         }
     }
 }

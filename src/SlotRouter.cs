@@ -21,14 +21,19 @@ namespace COM3D2.DoubleFrontHole
         /// <summary>Key held to select the third slot (config ThirdSlotKey, default Alt).</summary>
         public static KeyCode ThirdSlotKey = KeyCode.LeftAlt;
 
+        // Keys count only inside a real item click (see ClickScope).
         private static bool SecondaryRequested
         {
-            get { return CtrlHeld && !ThirdRequested; }
+            get { return ClickScope.Active && CtrlHeld && !ThirdRequested; }
         }
 
         public static bool ThirdRequested
         {
-            get { return ThirdSlotKey != KeyCode.None && (Input.GetKey(ThirdSlotKey) || Input.GetKey(Counterpart(ThirdSlotKey))); }
+            get
+            {
+                return ClickScope.Active && ThirdSlotKey != KeyCode.None
+                    && (Input.GetKey(ThirdSlotKey) || Input.GetKey(Counterpart(ThirdSlotKey)));
+            }
         }
 
         // Left and right modifier keys count as the same key.

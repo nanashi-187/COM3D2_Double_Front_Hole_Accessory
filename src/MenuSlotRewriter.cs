@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Text;
 
@@ -12,6 +13,34 @@ namespace COM3D2.DoubleFrontHole
     {
         private static readonly byte[][] FromTokens = { Ascii("accXXX"), Ascii("accxxx") };
         private static readonly byte[][] ToTokens = { Ascii("accVag"), Ascii("accvag") };
+
+        private static readonly byte[] CategoryToken = Ascii("category");
+
+        // Commands whose slot argument Menu.ProcScriptBin parses with Enum.Parse(typeof(TBody.SlotID), ...).
+        private static readonly string[] ParsedAsSlotId = { "anime", "animematerial", "toelock", "nofloory" };
+
+        /// <summary>True when the script's category line is accxxx, whatever slots it mentions elsewhere.</summary>
+        public static bool IsMadeForPrimary(byte[] script)
+        {
+            for (var i = 1; script != null && i <= script.Length - CategoryToken.Length; i++)
+            {
+                if (!IsWholeString(script, i, CategoryToken))
+                {
+                    continue;
+                }
+
+                var value = i + CategoryToken.Length + 1;
+                foreach (var token in FromTokens)
+                {
+                    if (value <= script.Length - token.Length && IsWholeString(script, value, token))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
 
         /// <summary>
         /// Returns a copy of the script with every accXXX/accxxx slot-name string
@@ -37,9 +66,27 @@ namespace COM3D2.DoubleFrontHole
         /// Returns a copy of the script with every accXXX/accxxx/accVag slot-name argument
         /// replaced by the extra slot name, or the original array when there is
         /// nothing to replace. The "category" line keeps accxxx: the game parses
-        /// it as an MPN, and the extra slot has none of its own.
+        /// it as an MPN, and the extra slot has none of its own. The commands in
+        /// <see cref="ParsedAsSlotId"/> read the name with Enum.Parse(SlotID), which has no
+        /// value for it, so they get the slot's number (Enum.Parse takes numbers).
         /// </summary>
-        public static byte[] PrimaryToExtra(byte[] script, string slotName)
+        public static byte[] PrimaryToExtra(byte[] script, string slotName, int slotNumber)
+        {
+            return MoveToSlot(script, slotName, slotNumber.ToString(CultureInfo.InvariantCulture));
+        }
+
+        /// <summary>
+        /// Some accxxx items name accVag as their slot (the "_vag" variants). Loaded as the primary
+        /// item they would land in the secondary slot, where the next primary item does not replace
+        /// them and both stay on the maid. Returns the original array when there is nothing to move.
+        /// </summary>
+        public static byte[] SecondaryToPrimary(byte[] script)
+        {
+            return MoveToSlot(script, "accXXX", "accXXX");
+        }
+
+        // slotId is how to write the slot for the commands in ParsedAsSlotId.
+        private static byte[] MoveToSlot(byte[] script, string slotName, string slotId)
         {
             if (script == null)
             {
@@ -48,11 +95,11 @@ namespace COM3D2.DoubleFrontHole
 
             try
             {
-                return RewriteCommands(script, slotName) ?? script;
+                return RewriteCommands(script, slotName, slotId) ?? script;
             }
             catch (Exception ex)
             {
-                DoubleFrontHolePlugin.Log.LogWarning("Menu script could not be parsed for the third slot, loading it unchanged: " + ex.Message);
+                DoubleFrontHolePlugin.Log.LogWarning("Menu script could not be parsed to move it to " + slotName + ", loading it unchanged: " + ex.Message);
                 return script;
             }
         }
@@ -60,7 +107,7 @@ namespace COM3D2.DoubleFrontHole
         // Layout read by Menu.ProcScriptBin: header (string "CM3D2_MENU", int32
         // version, 4 strings, int32 body size), then commands of one count byte
         // followed by that many strings, ended by a zero count byte.
-        private static byte[] RewriteCommands(byte[] script, string slotName)
+        private static byte[] RewriteCommands(byte[] script, string slotName, string slotId)
         {
             var utf8 = new UTF8Encoding(false);
             var reader = new BinaryReader(new MemoryStream(script), utf8);
@@ -95,12 +142,15 @@ namespace COM3D2.DoubleFrontHole
                     args[a] = reader.ReadString();
                 }
 
-                var isCategory = args[0] == "category";
+                // A maskitem line names a slot to hide, not the slot of this item.
+                var keep = args[0] == "category" || args[0] == "maskitem";
+                var asSlotId = Array.IndexOf(ParsedAsSlotId, args[0]) >= 0;
                 for (var a = 0; a < count; a++)
                 {
-                    if (a > 0 && !isCategory && SlotRouter.IsFrontHoleTag(args[a]))
+                    if (a > 0 && !keep && SlotRouter.IsFrontHoleTag(args[a]) && !string.Equals(args[a], slotName, StringComparison.OrdinalIgnoreCase))
                     {
-                        args[a] = slotName;
+                        // Menu.ProcScriptBin reads the slot of these commands from argument 1.
+                        args[a] = asSlotId && a == 1 ? slotId : slotName;
                         changed = true;
                     }
 
@@ -113,11 +163,14 @@ namespace COM3D2.DoubleFrontHole
                 return null;
             }
 
+            // The size field covers the commands only, not the data some menus keep after them.
+            writer.Flush();
+            var bodySize = (int)(output.Position - bodyStart);
+
             var rest = (int)(script.Length - reader.BaseStream.Position);
             writer.Write(reader.ReadBytes(rest));
             writer.Flush();
 
-            var bodySize = (int)(output.Position - bodyStart);
             output.Position = sizeAt;
             writer.Write(bodySize);
             writer.Flush();

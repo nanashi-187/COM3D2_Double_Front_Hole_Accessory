@@ -275,3 +275,27 @@ At startup the plugin appends a new body slot `accXXX3` to COM3D2's slot table (
 The current license is now **Nanashi-187 Non-Commercial No-Derivatives Software License 1.1**, which replaces references to version 1.0 elsewhere in this README. Version 1.1 adds restrictions on scraping, text and data mining, and AI or machine learning training. See `LICENSE` for the complete terms.
 
 現在のライセンスは **Nanashi-187 Non-Commercial No-Derivatives Software License 1.1** です。本 README 内のバージョン 1.0 への言及は 1.1 に置き換えられます。バージョン 1.1 では、スクレイピング、テキスト・データマイニング、AI・機械学習の学習への利用に関する制限を追加しました。完全な条件は `LICENSE` を参照してください。
+
+## 0.6.1: Fixes / 修正
+
+This section supersedes the version number and the third-slot limits above.
+
+- A normal click always uses the first slot. Items that name `accVag` as their slot (`_vag` variants) no longer stay on the maid when another item is clicked. Use `Ctrl` to put them in the second slot.
+- Clothes and undress buttons that hide the first accessory now also hide the second and third. Yotogi items made for `accVag` keep the game's own behaviour.
+- `Ctrl` and `Alt` now count only for item clicks in the edit screen and in PropMyItem. Presets, undo and scripts are no longer diverted while a key is held.
+- Items that use `anime`, `animematerial`, `toelock` or `nofloory` now work in the third slot.
+- Moving the third accessory in the parts-position window no longer writes into the game save. Its adjusted position is not saved.
+- A third-slot item no longer hides the other front-hole slots.
+- An error while loading an item, or in ExternalSaveData, no longer causes repeated reloads or removes the item. Maids without a third accessory no longer get an ExternalSaveData entry.
+
+### 日本語
+
+この節は、上記のバージョン表記と3つ目のスロットの制限事項より優先されます。
+
+- 通常クリックは常に1つ目のスロットを使います。スロット名に `accVag` を指定したアイテム（`_vag` 版）が、別のアイテムをクリックした後も残ってしまう問題を修正しました。2つ目のスロットに装着するには `Ctrl` を使ってください。
+- 1つ目のアクセサリーを隠す衣装や脱衣ボタンで、2つ目と3つ目も隠れるようになりました。`accVag` 用に作られた夜伽アイテムは、ゲーム本来の動作のままです。
+- `Ctrl` と `Alt` は、エディット画面と PropMyItem でのアイテムのクリック時だけ有効です。プリセット、元に戻す操作、スクリプトには影響しません。
+- `anime`、`animematerial`、`toelock`、`nofloory` を使うアイテムが3つ目のスロットで動作するようになりました。
+- パーツ位置調整で3つ目のアクセサリーを動かしても、ゲームのセーブデータには書き込まれません。調整した位置は保存されません。
+- 3つ目のアイテムが、ほかの前穴スロットを隠さないようになりました。
+- アイテムの読み込みや ExternalSaveData でエラーが起きても、再読み込みの繰り返しやアイテムの消失が起きないようになりました。3つ目のアクセサリーがないメイドには、ExternalSaveData の項目を作りません。
