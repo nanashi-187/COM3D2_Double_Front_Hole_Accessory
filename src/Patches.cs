@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using HarmonyLib;
 
@@ -46,16 +48,148 @@ namespace COM3D2.DoubleFrontHole
     [HarmonyPatch(typeof(Menu), "ProcScriptBin", new[] { typeof(Maid), typeof(byte[]), typeof(MaidProp), typeof(bool), typeof(SubProp) })]
     internal static class MenuScriptPatch
     {
-        private static void Prefix(ref byte[] cd, MaidProp mp)
+        private static void Prefix(ref byte[] cd, MaidProp mp, bool f_bTemp, out int __state)
         {
+            // A menu's own SetProp calls (and the sync AllProcProp inside a click) are not clicks.
+            __state = ClickScope.Suspend();
+
             if (ExtraSlot.Loading)
             {
-                cd = MenuSlotRewriter.PrimaryToExtra(cd, ExtraSlot.SlotName);
+                cd = MenuSlotRewriter.PrimaryToExtra(cd, ExtraSlot.SlotName, ExtraSlot.SlotIndex);
             }
             else if (mp != null && SlotRouter.IsSecondaryTag(mp.name))
             {
+                if (MenuSlotRewriter.IsMadeForPrimary(cd))
+                {
+                    // Same file name rule as Menu.ProcScript.
+                    FrontHoleMask.MarkSecondaryItem(f_bTemp ? mp.strTempFileName : mp.strFileName);
+                }
+
                 cd = MenuSlotRewriter.PrimaryToSecondary(cd);
             }
+        }
+
+        private static Exception Finalizer(int __state, Exception __exception)
+        {
+            ClickScope.Resume(__state);
+            return __exception;
+        }
+    }
+
+    /// <summary>The handlers of real item clicks in the edit screen.</summary>
+    [HarmonyPatch]
+    internal static class ClickScopePatch
+    {
+        private static IEnumerable<MethodBase> TargetMethods()
+        {
+            yield return AccessTools.Method(typeof(SceneEdit), "ClickCallback");
+            // The sub-slot panel's own item buttons; its SetItem is also called by random presets.
+            // Looked up by name: older game versions do not have the panel.
+            var subSlots = AccessTools.TypeByName("SubSlotEditManager");
+            var subSlotClick = subSlots != null ? AccessTools.Method(subSlots, "OnClickItemEvent") : null;
+            if (subSlotClick != null)
+            {
+                yield return subSlotClick;
+            }
+        }
+
+        private static void Prefix()
+        {
+            ClickScope.Enter();
+        }
+
+        private static Exception Finalizer(Exception __exception)
+        {
+            return ClickScope.Leave(__exception);
+        }
+    }
+
+    /// <summary>Applying a preset is not an item click, even when started from one.</summary>
+    [HarmonyPatch]
+    internal static class PresetScopePatch
+    {
+        private static MethodBase TargetMethod()
+        {
+            return typeof(CharacterMgr).GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+                .First(m => m.Name == "PresetSet" && m.GetParameters().Length == 2);
+        }
+
+        private static void Prefix(out int __state)
+        {
+            __state = ClickScope.Suspend();
+        }
+
+        private static Exception Finalizer(int __state, Exception __exception)
+        {
+            ClickScope.Resume(__state);
+            return __exception;
+        }
+    }
+
+    /// <summary>
+    /// Clothes that hide the first front-hole slot hide the other two with it, and the
+    /// undress buttons do the same. TBody.FixMaskFlag only knows the vanilla slots.
+    /// </summary>
+    [HarmonyPatch(typeof(TBody), "FixMaskFlag")]
+    internal static class FixMaskFlagPatch
+    {
+        private static void Postfix(TBody __instance)
+        {
+            try
+            {
+                FrontHoleMask.Apply(__instance);
+            }
+            catch (Exception ex)
+            {
+                ExtraSlot.LogOnce("Could not apply the front-hole mask: " + ex);
+            }
+        }
+    }
+
+    internal static class FrontHoleMask
+    {
+        // Menu files made for accxxx that were loaded into accvag by this plugin.
+        // Items made for accvag itself (yotogi vibes) are not in it and keep the vanilla masking.
+        private static readonly HashSet<string> SecondaryItems = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        public static void MarkSecondaryItem(string file)
+        {
+            if (!string.IsNullOrEmpty(file))
+            {
+                SecondaryItems.Add(file);
+            }
+        }
+
+        public static void Apply(TBody body)
+        {
+            // FixMaskFlag has just decided this for slot 1, from the undress state and the clothes.
+            var slots = body.goSlot;
+            if (slots[(int)TBody.SlotID.accXXX].boVisible)
+            {
+                return;
+            }
+
+            if (ExtraSlot.Installed && ExtraSlot.SlotIndex < slots.Count)
+            {
+                slots[ExtraSlot.SlotIndex].boVisible = false;
+            }
+
+            if (IsPluginItem(body.maid, MPN.accvag))
+            {
+                slots[(int)TBody.SlotID.accVag].boVisible = false;
+            }
+        }
+
+        // Same file name rule as Menu.ProcScript: the temp name while a temp item is set.
+        private static bool IsPluginItem(Maid maid, MPN mpn)
+        {
+            var prop = maid != null ? maid.GetProp(mpn) : null;
+            if (prop == null)
+            {
+                return false;
+            }
+
+            return SecondaryItems.Contains(string.IsNullOrEmpty(prop.strTempFileName) ? prop.strFileName ?? "" : prop.strTempFileName);
         }
     }
 
@@ -117,6 +251,19 @@ namespace COM3D2.DoubleFrontHole
         private static void Prefix(ref string __1)
         {
             ExtraSlot.RedirectSlotName(ref __1);
+        }
+    }
+
+    /// <summary>
+    /// A maskitem line names the slot the item hides, which is the item's own category (accxxx)
+    /// as the first argument. Slot 3's item must not hide itself or the other two front-hole slots.
+    /// </summary>
+    [HarmonyPatch(typeof(TBody), "AddMask", new[] { typeof(string), typeof(string) })]
+    internal static class ExtraSlotMaskPatch
+    {
+        private static bool Prefix(ref string __0, string __1)
+        {
+            return ExtraSlot.RedirectMask(ref __0, __1);
         }
     }
 

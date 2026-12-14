@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Text;
 
@@ -12,6 +13,34 @@ namespace COM3D2.DoubleFrontHole
     {
         private static readonly byte[][] FromTokens = { Ascii("accXXX"), Ascii("accxxx") };
         private static readonly byte[][] ToTokens = { Ascii("accVag"), Ascii("accvag") };
+
+        private static readonly byte[] CategoryToken = Ascii("category");
+
+        // Commands whose slot argument Menu.ProcScriptBin parses with Enum.Parse(typeof(TBody.SlotID), ...).
+        private static readonly string[] ParsedAsSlotId = { "anime", "animematerial", "toelock", "nofloory" };
+
+        /// <summary>True when the script's category line is accxxx, whatever slots it mentions elsewhere.</summary>
+        public static bool IsMadeForPrimary(byte[] script)
+        {
+            for (var i = 1; script != null && i <= script.Length - CategoryToken.Length; i++)
+            {
+                if (!IsWholeString(script, i, CategoryToken))
+                {
+                    continue;
+                }
+
+                var value = i + CategoryToken.Length + 1;
+                foreach (var token in FromTokens)
+                {
+                    if (value <= script.Length - token.Length && IsWholeString(script, value, token))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
 
         /// <summary>
         /// Returns a copy of the script with every accXXX/accxxx slot-name string
@@ -37,9 +66,11 @@ namespace COM3D2.DoubleFrontHole
         /// Returns a copy of the script with every accXXX/accxxx/accVag slot-name argument
         /// replaced by the extra slot name, or the original array when there is
         /// nothing to replace. The "category" line keeps accxxx: the game parses
-        /// it as an MPN, and the extra slot has none of its own.
+        /// it as an MPN, and the extra slot has none of its own. The commands in
+        /// <see cref="ParsedAsSlotId"/> read the name with Enum.Parse(SlotID), which has no
+        /// value for it, so they get the slot's number (Enum.Parse takes numbers).
         /// </summary>
-        public static byte[] PrimaryToExtra(byte[] script, string slotName)
+        public static byte[] PrimaryToExtra(byte[] script, string slotName, int slotNumber)
         {
             if (script == null)
             {
@@ -48,7 +79,7 @@ namespace COM3D2.DoubleFrontHole
 
             try
             {
-                return RewriteCommands(script, slotName) ?? script;
+                return RewriteCommands(script, slotName, slotNumber) ?? script;
             }
             catch (Exception ex)
             {
@@ -60,7 +91,7 @@ namespace COM3D2.DoubleFrontHole
         // Layout read by Menu.ProcScriptBin: header (string "CM3D2_MENU", int32
         // version, 4 strings, int32 body size), then commands of one count byte
         // followed by that many strings, ended by a zero count byte.
-        private static byte[] RewriteCommands(byte[] script, string slotName)
+        private static byte[] RewriteCommands(byte[] script, string slotName, int slotNumber)
         {
             var utf8 = new UTF8Encoding(false);
             var reader = new BinaryReader(new MemoryStream(script), utf8);
@@ -96,11 +127,13 @@ namespace COM3D2.DoubleFrontHole
                 }
 
                 var isCategory = args[0] == "category";
+                var asNumber = Array.IndexOf(ParsedAsSlotId, args[0]) >= 0;
                 for (var a = 0; a < count; a++)
                 {
                     if (a > 0 && !isCategory && SlotRouter.IsFrontHoleTag(args[a]))
                     {
-                        args[a] = slotName;
+                        // Menu.ProcScriptBin reads the slot of these commands from argument 1.
+                        args[a] = asNumber && a == 1 ? slotNumber.ToString(CultureInfo.InvariantCulture) : slotName;
                         changed = true;
                     }
 
@@ -113,11 +146,14 @@ namespace COM3D2.DoubleFrontHole
                 return null;
             }
 
+            // The size field covers the commands only, not the data some menus keep after them.
+            writer.Flush();
+            var bodySize = (int)(output.Position - bodyStart);
+
             var rest = (int)(script.Length - reader.BaseStream.Position);
             writer.Write(reader.ReadBytes(rest));
             writer.Flush();
 
-            var bodySize = (int)(output.Position - bodyStart);
             output.Position = sizeAt;
             writer.Write(bodySize);
             writer.Flush();
