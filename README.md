@@ -280,6 +280,7 @@ The current license is now **Nanashi-187 Non-Commercial No-Derivatives Software 
 
 This section supersedes the version number and the third-slot limits above.
 
+- A normal click always uses the first slot. Items that name `accVag` as their slot (`_vag` variants) no longer stay on the maid when another item is clicked. Use `Ctrl` to put them in the second slot.
 - Clothes and undress buttons that hide the first accessory now also hide the second and third. Yotogi items made for `accVag` keep the game's own behaviour.
 - `Ctrl` and `Alt` now count only for item clicks in the edit screen and in PropMyItem. Presets, undo and scripts are no longer diverted while a key is held.
 - Items that use `anime`, `animematerial`, `toelock` or `nofloory` now work in the third slot.
@@ -291,6 +292,7 @@ This section supersedes the version number and the third-slot limits above.
 
 この節は、上記のバージョン表記と3つ目のスロットの制限事項より優先されます。
 
+- 通常クリックは常に1つ目のスロットを使います。スロット名に `accVag` を指定したアイテム（`_vag` 版）が、別のアイテムをクリックした後も残ってしまう問題を修正しました。2つ目のスロットに装着するには `Ctrl` を使ってください。
 - 1つ目のアクセサリーを隠す衣装や脱衣ボタンで、2つ目と3つ目も隠れるようになりました。`accVag` 用に作られた夜伽アイテムは、ゲーム本来の動作のままです。
 - `Ctrl` と `Alt` は、エディット画面と PropMyItem でのアイテムのクリック時だけ有効です。プリセット、元に戻す操作、スクリプトには影響しません。
 - `anime`、`animematerial`、`toelock`、`nofloory` を使うアイテムが3つ目のスロットで動作するようになりました。

@@ -67,6 +67,10 @@ namespace COM3D2.DoubleFrontHole
 
                 cd = MenuSlotRewriter.PrimaryToSecondary(cd);
             }
+            else if (mp != null && SlotRouter.IsPrimaryTag(mp.name))
+            {
+                cd = MenuSlotRewriter.SecondaryToPrimary(cd);
+            }
         }
 
         private static Exception Finalizer(int __state, Exception __exception)

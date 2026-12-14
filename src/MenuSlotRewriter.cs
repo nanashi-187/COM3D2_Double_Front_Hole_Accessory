@@ -72,6 +72,22 @@ namespace COM3D2.DoubleFrontHole
         /// </summary>
         public static byte[] PrimaryToExtra(byte[] script, string slotName, int slotNumber)
         {
+            return MoveToSlot(script, slotName, slotNumber.ToString(CultureInfo.InvariantCulture));
+        }
+
+        /// <summary>
+        /// Some accxxx items name accVag as their slot (the "_vag" variants). Loaded as the primary
+        /// item they would land in the secondary slot, where the next primary item does not replace
+        /// them and both stay on the maid. Returns the original array when there is nothing to move.
+        /// </summary>
+        public static byte[] SecondaryToPrimary(byte[] script)
+        {
+            return MoveToSlot(script, "accXXX", "accXXX");
+        }
+
+        // slotId is how to write the slot for the commands in ParsedAsSlotId.
+        private static byte[] MoveToSlot(byte[] script, string slotName, string slotId)
+        {
             if (script == null)
             {
                 return null;
@@ -79,11 +95,11 @@ namespace COM3D2.DoubleFrontHole
 
             try
             {
-                return RewriteCommands(script, slotName, slotNumber) ?? script;
+                return RewriteCommands(script, slotName, slotId) ?? script;
             }
             catch (Exception ex)
             {
-                DoubleFrontHolePlugin.Log.LogWarning("Menu script could not be parsed for the third slot, loading it unchanged: " + ex.Message);
+                DoubleFrontHolePlugin.Log.LogWarning("Menu script could not be parsed to move it to " + slotName + ", loading it unchanged: " + ex.Message);
                 return script;
             }
         }
@@ -91,7 +107,7 @@ namespace COM3D2.DoubleFrontHole
         // Layout read by Menu.ProcScriptBin: header (string "CM3D2_MENU", int32
         // version, 4 strings, int32 body size), then commands of one count byte
         // followed by that many strings, ended by a zero count byte.
-        private static byte[] RewriteCommands(byte[] script, string slotName, int slotNumber)
+        private static byte[] RewriteCommands(byte[] script, string slotName, string slotId)
         {
             var utf8 = new UTF8Encoding(false);
             var reader = new BinaryReader(new MemoryStream(script), utf8);
@@ -126,14 +142,15 @@ namespace COM3D2.DoubleFrontHole
                     args[a] = reader.ReadString();
                 }
 
-                var isCategory = args[0] == "category";
-                var asNumber = Array.IndexOf(ParsedAsSlotId, args[0]) >= 0;
+                // A maskitem line names a slot to hide, not the slot of this item.
+                var keep = args[0] == "category" || args[0] == "maskitem";
+                var asSlotId = Array.IndexOf(ParsedAsSlotId, args[0]) >= 0;
                 for (var a = 0; a < count; a++)
                 {
-                    if (a > 0 && !isCategory && SlotRouter.IsFrontHoleTag(args[a]))
+                    if (a > 0 && !keep && SlotRouter.IsFrontHoleTag(args[a]) && !string.Equals(args[a], slotName, StringComparison.OrdinalIgnoreCase))
                     {
                         // Menu.ProcScriptBin reads the slot of these commands from argument 1.
-                        args[a] = asNumber && a == 1 ? slotNumber.ToString(CultureInfo.InvariantCulture) : slotName;
+                        args[a] = asSlotId && a == 1 ? slotId : slotName;
                         changed = true;
                     }
 
